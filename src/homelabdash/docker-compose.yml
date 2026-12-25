@@ -1,0 +1,129 @@
+# ============================================================
+# Homelabdash 0.6.12 for TOS 7 (#1077)
+# - Upstream: https://github.com/xiaodoudou/homelabdash
+#   (Apache-2.0, see upstream-LICENSE.txt; gh API agrees,
+#   LICENSE text itself settles it).
+#   Image definition is the upstream repo itself (Dockerfile
+#   at the repo root, v0.6.12 tag; the upstream release
+#   workflow .github/workflows/release.yml pushes the image
+#   to Docker Hub xiaodoudoufr/homelabdash on every version
+#   tag, linux/amd64 + linux/arm64 -- this is the official
+#   image, not a third-party mirror).
+# - Image: xiaodoudoufr/homelabdash:0.6.12 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-24: amd64
+#   68,696,484 B
+#   sha256:b8dde313d8d44a6c1ee8c324536ceffc06e273130a6703be70127e1c3f797872,
+#   arm64 73,821,211 B
+#   sha256:8d0949067033a89d1bf6da2747a5c2d7d70b4d4924c4cbafd34d87070156cfaf;
+#   manifest index sha256:e5bc3d7f4f924da27e80fb63908aafeed1422c5d96c84d2f26f13669028fd5d3.
+#   The version tag 0.6.12 is pinned; latest is prohibited.
+#   The tag 0.6 points at the same digest (0.6.12); the
+#   latest GitHub release is v0.6.12 (2026-12-05), so there
+#   is no DRIFT. The repo's last push (2026-12-21) is newer
+#   than the release but carries no newer release tag.
+# - License: Apache-2.0 (LICENSE, 11,358 B,
+#   sha256 c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c;
+#   NOTICE is two lines: homelabdash / Copyright 2026
+#   Edouard Durand).
+# - Single container, one published port: Web UI on 3000
+#   inside, 19692 on the NAS (the x-app-meta web port).
+#   Plain HTTP, no TLS. State lives in /config
+#   (homelabdash.yaml, secrets.yaml, icons/, custom.css/js)
+#   and /data (dismissed alerts, plugin state, graph
+#   history, cached icons, pinned SSH host keys).
+#   No external DB or service is required: the starter
+#   config (written automatically on first start) enables
+#   only the built-in alerts source and a Links section.
+# - Non-root: the image already runs as USER node (uid
+#   1000) -- the Dockerfile declares USER node after
+#   chowning /config and /data to node:node at build time,
+#   and the config blob's User is "node". The compose file
+#   still sets user "1000:1000" explicitly (verify wants
+#   it). The stock entrypoint needs NO bypass: the
+#   Dockerfile declares no ENTRYPOINT, and the entrypoint
+#   in the config blob (docker-entrypoint.sh) is the base
+#   image node:26-alpine's own, which only execs "$@" and
+#   does no chown, user creation or privilege operation
+#   (verify the real file in the rootfs in boot-check
+#   Phase D). The app itself does no chown, creates no
+#   users and writes only under /config and /data (verified
+#   from the v0.6.12 source: src/ + bin/ grep). Port 3000
+#   is non-privileged. The D18 residual risk is the first-
+#   start starter write: if /config is not writable, the
+#   starter generation logs an error (src/core.js:88-97);
+#   whether the process then exits or serves an empty
+#   dashboard is NOT settled from the source and is a
+#   Phase C measurement. The package relies on the TOS
+#   installer's chown (Loki #107 precedent). See
+#   research/terramaster-apps-1077.md section 4.
+# - Docker plugin: the starter YAML has the docker source
+#   COMMENTED OUT, so this package mounts NO Docker socket
+#   and sets NO group_add. The upstream compose example
+#   mounts /var/run/docker.sock:ro unconditionally, but
+#   that mount is only for the docker plugin ("Only for
+#   the docker plugin" in the upstream comment) and is not
+#   needed here. If a user later enables the docker source
+#   in their own YAML, that tile shows an error and
+#   /api/health reports degraded -- the app does not crash.
+# - Auth (S4): there is NO login by default and NO fixed
+#   default credentials (settings.auth defaults to none;
+#   README: "There's no login by default"). Anyone who
+#   reaches the port sees every tile. LAN-only use; set
+#   basic auth in settings.auth or put an identity proxy
+#   (Authentik/Authelia/...) in front before exposing it
+#   beyond the LAN. Disclosed in all 26 langs.
+# - Telemetry (C8): none (no analytics/telemetry library
+#   in package.json; no update check, no version check,
+#   no phone-home in the v0.6.12 source). The only
+#   app-initiated external fetch is the dashboard-icons
+#   CDN (cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons),
+#   and only when a di: icon is used -- a plain GET for a
+#   named icon file, cached under /data/cache/icons, no
+#   data sent. All 20 bundled plugins contact only the
+#   hosts/URLs the user lists in their own config (LAN
+#   services such as Plex, *arr, Home Assistant).
+# - /tmp is intentionally NOT bind-mounted: the image's own
+#   /tmp stays as it is (the app writes nothing there).
+# - Healthcheck: the image ships a HEALTHCHECK (busybox wget
+#   probing its own /api/health over loopback: 30s/5s/20s).
+#   The compose healthcheck repeats the same probe with the
+#   same values. No exemption is needed: busybox wget itself
+#   is the probe tool. /api/health needs no auth by design
+#   and returns {"status": "ok"|"degraded", "version":
+#   "0.6.12", ...}; it is degraded (not down) when a
+#   configured source fails, so a failing user-configured
+#   source must not be read as an unhealthy install.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: xiaodoudoufr/homelabdash:0.6.12
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      - TZ=UTC
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/config:/config
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    ports:
+      - "19692:3000"
+    # Healthcheck: same probe as the image's built-in
+    # HEALTHCHECK (busybox wget calling /api/health over
+    # loopback, 30s/5s/20s). /api/health needs no auth and
+    # returns {"status": "ok", "version": "0.6.12", ...}.
+    # No exemption is needed: busybox wget itself is the
+    # probe tool. Note "degraded" means a configured source
+    # is failing, not that the install is down.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- \"http://127.0.0.1:3000/api/health\" > /dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 19692
+    protocol: http
